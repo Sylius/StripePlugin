@@ -1,6 +1,8 @@
 {% set publishable_key_form = hookable_metadata.context.form.gatewayConfig.config.publishable_key %}
 {% set secret_key_form = hookable_metadata.context.form.gatewayConfig.config.secret_key %}
 {% set secret_key_value = secret_key_form.vars.value|default('') %}
+{# Only probe Stripe for a well-formed key: field errors already explain anything else. #}
+{% set secret_key_check = secret_key_form.vars.errors|length == 0 ? sylius_stripe_restricted_key_check(secret_key_value) : null %}
 
 <div class="col-12 col-md-6">
     {{ form_row(publishable_key_form, sylius_test_form_attribute('config-publishable-key')) }}
@@ -28,6 +30,36 @@
                     <p class="fw-bold">
                         {{ 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.info.secret_key_legacy_warning'|trans }}
                     </p>
+                    <p class="mb-0">
+                        <a class="fw-bold text-decoration-none" href="https://docs.sylius.com/stripe-plugin/getting-started/stripe-app-and-restricted-api-key" target="_blank" rel="noopener noreferrer">
+                            {{ 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.action.learn_more_restricted_keys'|trans }}
+                        </a>
+                    </p>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if secret_key_check is not null and (secret_key_check.isBlocking() or secret_key_check.hasWarnings()) %}
+        {% if secret_key_check.isInvalid() %}
+            {% set secret_key_check_type = 'invalid' %}
+            {% set secret_key_check_message = 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.info.secret_key_invalid'|trans %}
+        {% elseif secret_key_check.missingPermissions is not empty %}
+            {% set secret_key_check_type = 'missing-permissions' %}
+            {% set secret_key_check_message = 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.info.secret_key_missing_permissions'|trans({'%permissions%': secret_key_check.missingPermissions|join(', ')}) %}
+        {% elseif secret_key_check.isUnverified() %}
+            {% set secret_key_check_type = 'unverified' %}
+            {% set secret_key_check_message = 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.info.secret_key_unverified'|trans %}
+        {% else %}
+            {% set secret_key_check_type = 'extra-permissions' %}
+            {% set secret_key_check_message = 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.info.secret_key_extra_permissions_warning'|trans({'%permissions%': secret_key_check.extraPermissions|join(', ')}) %}
+        {% endif %}
+
+        <div class="alert {{ secret_key_check.isBlocking() ? 'alert-danger' : 'alert-warning' }} mt-2" {{ sylius_test_html_attribute('secret-key-permission-check', secret_key_check_type) }}>
+            <div class="d-flex align-items-start">
+                <div class="me-2">{{ ux_icon('tabler:alert-triangle', {'class': 'icon alert-icon ' ~ (secret_key_check.isBlocking() ? 'text-danger' : 'text-warning')}) }}</div>
+                <div>
+                    <p class="fw-bold">{{ secret_key_check_message }}</p>
                     <p class="mb-0">
                         <a class="fw-bold text-decoration-none" href="https://docs.sylius.com/stripe-plugin/getting-started/stripe-app-and-restricted-api-key" target="_blank" rel="noopener noreferrer">
                             {{ 'flux_se_sylius_stripe_plugin.form.gateway_configuration.stripe.action.learn_more_restricted_keys'|trans }}

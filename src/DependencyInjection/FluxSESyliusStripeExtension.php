@@ -10,6 +10,7 @@ use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
+use Webmozart\Assert\Assert;
 
 final class FluxSESyliusStripeExtension extends AbstractResourceExtension implements PrependExtensionInterface
 {
@@ -31,6 +32,13 @@ final class FluxSESyliusStripeExtension extends AbstractResourceExtension implem
             'flux_se.sylius_stripe.line_item_image.localhost_pattern',
             $config['line_item_image']['localhost_pattern'],
         );
+
+        $permissionCheck = $config['secret_key_permission_check'];
+        Assert::isArray($permissionCheck);
+        Assert::boolean($permissionCheck['enabled']);
+        Assert::integer($permissionCheck['cache_ttl']);
+        $container->setParameter('flux_se.sylius_stripe.secret_key.permission_check.enabled', $permissionCheck['enabled']);
+        $container->setParameter('flux_se.sylius_stripe.secret_key.permission_check.cache_ttl', $permissionCheck['cache_ttl']);
 
         $loader = new PhpFileLoader($container, new FileLocator(__DIR__ . '/../../config'));
 
