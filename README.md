@@ -39,6 +39,30 @@
 📖 Full documentation is available here:
 👉 [Stripe Plugin Documentation](https://docs.sylius.com/stripe-plugin)
 
+## Headless installations
+
+Express Checkout is part of the shop integration: its services, its controllers and its Twig
+extension are only registered when `SyliusShopBundle` is enabled. An application running without
+that bundle gets a fully working container and all the Stripe gateways, but no Express Checkout.
+
+Such an application must **not** import the Express Checkout routing:
+
+```yaml
+# config/routes.yaml - only when SyliusShopBundle is enabled
+sylius_stripe_express_checkout_shop:
+    resource: "@FluxSESyliusStripePlugin/config/routes/shop_express_checkout.yaml"
+```
+
+Importing it anyway leaves routes pointing at controllers which are not registered, and a request
+to one of them fails with:
+
+> Controller "FluxSE\SyliusStripePlugin\Controller\Shop\ExpressCheckout\ConfigurationAction"
+> has required constructor arguments and does not exist in the container.
+
+For the same reason `@FluxSESyliusStripePlugin/shop/express_checkout/_button.html.twig` and the
+`sylius_stripe_is_express_checkout_available()` Twig function it uses are unavailable without
+`SyliusShopBundle`.
+
 ## Security issues
 
 If you think that you have found a security issue, please do not use the issue tracker and do not post it publicly.
