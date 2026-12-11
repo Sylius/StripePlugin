@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use FluxSE\SyliusStripePlugin\Stripe\Configurator\StripeConfigurator;
-use FluxSE\SyliusStripePlugin\Stripe\Factory\ClientFactory;
 use FluxSE\SyliusStripePlugin\Stripe\SecretKey\LegacyKeyDetector;
 use FluxSE\SyliusStripePlugin\Stripe\SecretKey\LegacyKeyDetectorInterface;
 use FluxSE\SyliusStripePlugin\Stripe\SecretKey\LegacyStripePaymentMethodsProvider;
@@ -59,32 +57,19 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(LegacyStripePaymentMethodsProviderInterface::class, 'flux_se.sylius_stripe.stripe.secret_key.legacy_stripe_payment_methods');
 
     // The probes run while an admin form is submitted or rendered: they get their own
-    // Stripe client with short timeouts, so an unreachable Stripe cannot hang the admin.
+    // Stripe HTTP client with short timeouts, so an unreachable Stripe cannot hang the admin.
+    // The checker sets it only for the duration of the probes and restores the previous one.
     $services->set('flux_se.sylius_stripe.stripe.secret_key.http_client', CurlClient::class)
         ->call('setConnectTimeout', [param('flux_se.sylius_stripe.secret_key.permission_check.connect_timeout')])
         ->call('setTimeout', [param('flux_se.sylius_stripe.secret_key.permission_check.timeout')]);
 
-    $services->set('flux_se.sylius_stripe.stripe.secret_key.configurator', StripeConfigurator::class)
-        ->args([
-            service('logger'),
-            service('flux_se.sylius_stripe.stripe.secret_key.http_client'),
-            service('flux_se.sylius_stripe.stripe.secret_key.http_client'),
-        ]);
-
-    $services->set('flux_se.sylius_stripe.stripe.secret_key.client_factory', ClientFactory::class)
-        ->args([
-            param('flux_se.sylius_stripe.stripe.client'),
-            service('flux_se.sylius_stripe.stripe.secret_key.configurator'),
-        ]);
-
     $services->set('flux_se.sylius_stripe.stripe.secret_key.restricted_key_permission_checker', RestrictedKeyPermissionChecker::class)
         ->args([
-            service('flux_se.sylius_stripe.stripe.secret_key.client_factory'),
+            service('flux_se.sylius_stripe.stripe.secret_key.http_client'),
             service('cache.app'),
             service('logger'),
             param('flux_se.sylius_stripe.secret_key.required_permission_probes'),
             param('flux_se.sylius_stripe.secret_key.extra_permission_probes'),
-            param('flux_se.sylius_stripe.secret_key.permission_check.enabled'),
             param('flux_se.sylius_stripe.secret_key.permission_check.cache_ttl'),
         ]);
 

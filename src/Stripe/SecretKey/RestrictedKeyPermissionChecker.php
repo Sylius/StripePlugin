@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace FluxSE\SyliusStripePlugin\Stripe\SecretKey;
 
 use FluxSE\SyliusStripePlugin\Form\Type\StripeGatewayConfigurationType;
-use FluxSE\SyliusStripePlugin\Stripe\Factory\ClientFactoryInterface;
 use Psr\Log\LoggerInterface;
+use Stripe\ApiRequestor;
 use Stripe\Exception\AuthenticationException;
 use Stripe\Exception\InvalidRequestException;
 use Stripe\Exception\PermissionException;
+use Stripe\HttpClient\ClientInterface;
 use Stripe\StripeClient;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
@@ -28,6 +29,9 @@ use Symfony\Contracts\Cache\ItemInterface;
  *    means the permission is granted. Only use an endpoint where such a body is rejected: an empty
  *    POST on e.g. /v1/customers would create a customer.
  *
+ * The probes use their own HTTP client (short timeouts). stripe-php only has a process-wide HTTP client,
+ * so it is set for the duration of the probes and the previous one is always restored afterwards.
+ *
  * @phpstan-type Probe array{path: string, params?: array<string, mixed>, method?: 'get'|'post'}
  */
 final readonly class RestrictedKeyPermissionChecker implements RestrictedKeyPermissionCheckerInterface
@@ -35,11 +39,10 @@ final readonly class RestrictedKeyPermissionChecker implements RestrictedKeyPerm
     private const CACHE_KEY_PREFIX = 'flux_se_sylius_stripe.rak_check.';
 
     /**
-     * A blocking result is kept only long enough to absorb the admin form re-renders:
-     * once the merchant fixes the key permissions in the Stripe Dashboard (same key),
-     * the next save must see it.
+     * The permissions of an existing Restricted API Key can be edited in the Stripe Dashboard:
+     * once the merchant fixes them (same key, same cache entry), saving must work again soon.
      */
-    private const BLOCKING_RESULT_TTL = 30;
+    private const MISSING_PERMISSIONS_RESULT_TTL = 300;
 
     /**
      * Remembering that Stripe is unreachable avoids waiting for the timeout again on
@@ -52,19 +55,18 @@ final readonly class RestrictedKeyPermissionChecker implements RestrictedKeyPerm
      * @param array<string, Probe> $extraPermissionProbes
      */
     public function __construct(
-        private ClientFactoryInterface $clientFactory,
+        private ClientInterface $httpClient,
         private CacheInterface $cache,
         private LoggerInterface $logger,
         private array $requiredPermissionProbes,
         private array $extraPermissionProbes,
-        private bool $enabled = true,
-        private int $cacheTtl = 600,
+        private int $cacheTtl = 86400,
     ) {
     }
 
     public function check(?string $secretKey): ?RestrictedKeyCheckResult
     {
-        if (!$this->enabled || null === $secretKey) {
+        if (null === $secretKey) {
             return null;
         }
 
@@ -95,8 +97,18 @@ final readonly class RestrictedKeyPermissionChecker implements RestrictedKeyPerm
 
     private function probe(string $secretKey): RestrictedKeyCheckResult
     {
-        $client = $this->clientFactory->createNew(['api_key' => $secretKey]);
+        $previousHttpClient = ApiRequestor::httpClient();
+        ApiRequestor::setHttpClient($this->httpClient);
 
+        try {
+            return $this->runProbes(new StripeClient(['api_key' => $secretKey]));
+        } finally {
+            ApiRequestor::setHttpClient($previousHttpClient);
+        }
+    }
+
+    private function runProbes(StripeClient $client): RestrictedKeyCheckResult
+    {
         $missingPermissions = [];
         foreach ($this->requiredPermissionProbes as $permission => $probe) {
             try {
@@ -150,8 +162,9 @@ final readonly class RestrictedKeyPermissionChecker implements RestrictedKeyPerm
             return min($this->cacheTtl, self::UNVERIFIED_RESULT_TTL);
         }
 
-        if ($result->isBlocking()) {
-            return min($this->cacheTtl, self::BLOCKING_RESULT_TTL);
+        // An invalid (revoked, expired) key stays invalid: it is cached like a passing result.
+        if ([] !== $result->missingPermissions) {
+            return min($this->cacheTtl, self::MISSING_PERMISSIONS_RESULT_TTL);
         }
 
         return $this->cacheTtl;

@@ -35,9 +35,7 @@ final class FluxSESyliusStripeExtension extends AbstractResourceExtension implem
 
         $permissionCheck = $config['secret_key_permission_check'];
         Assert::isArray($permissionCheck);
-        Assert::boolean($permissionCheck['enabled']);
         Assert::integer($permissionCheck['cache_ttl']);
-        $container->setParameter('flux_se.sylius_stripe.secret_key.permission_check.enabled', $permissionCheck['enabled']);
         $container->setParameter('flux_se.sylius_stripe.secret_key.permission_check.cache_ttl', $permissionCheck['cache_ttl']);
 
         $loader = new PhpFileLoader($container, new FileLocator(__DIR__ . '/../../config'));

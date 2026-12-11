@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\FluxSE\SyliusStripePlugin\Unit\Stripe\SecretKey;
 
-use FluxSE\SyliusStripePlugin\Stripe\Factory\ClientFactoryInterface;
 use FluxSE\SyliusStripePlugin\Stripe\SecretKey\RestrictedKeyCheckResult;
 use FluxSE\SyliusStripePlugin\Stripe\SecretKey\RestrictedKeyPermissionChecker;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -14,8 +13,9 @@ use Psr\Log\NullLogger;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\HttpClient\CurlClient;
-use Stripe\StripeClient;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\ItemInterface;
 
 #[AllowMockObjectsWithoutExpectations]
 final class RestrictedKeyPermissionCheckerTest extends TestCase
@@ -33,10 +33,14 @@ final class RestrictedKeyPermissionCheckerTest extends TestCase
 
     private FakeStripeHttpClient $httpClient;
 
+    private FakeStripeHttpClient $globalHttpClient;
+
     protected function setUp(): void
     {
         $this->httpClient = new FakeStripeHttpClient();
-        ApiRequestor::setHttpClient($this->httpClient);
+        // Stands for the client the rest of the application configured: the probes must not leave theirs behind.
+        $this->globalHttpClient = new FakeStripeHttpClient();
+        ApiRequestor::setHttpClient($this->globalHttpClient);
     }
 
     protected function tearDown(): void
@@ -189,32 +193,164 @@ final class RestrictedKeyPermissionCheckerTest extends TestCase
         yield 'restricted key without mode' => ['rk_abc'];
     }
 
-    public function test_it_does_nothing_when_disabled(): void
+    /** @return iterable<string, array{\Closure(FakeStripeHttpClient): void}> */
+    public static function probeOutcomeProvider(): iterable
     {
-        self::assertNull($this->createChecker(enabled: false)->check('rk_test_app'));
-        self::assertSame([], $this->httpClient->requests);
+        yield 'verified' => [static fn (FakeStripeHttpClient $client) => $client->deny('/v1/balance', '/v1/customers')];
+        yield 'missing permission' => [static fn (FakeStripeHttpClient $client) => $client->deny('/v1/invoices')];
+        yield 'invalid key (early return)' => [static function (FakeStripeHttpClient $client): void {
+            $client->unauthenticated = true;
+        }];
+        yield 'unreachable Stripe' => [static function (FakeStripeHttpClient $client): void {
+            $client->failure = new \RuntimeException('Network down');
+        }];
     }
 
-    private function createChecker(bool $enabled = true): RestrictedKeyPermissionChecker
+    /** @param \Closure(FakeStripeHttpClient): void $configure */
+    #[DataProvider('probeOutcomeProvider')]
+    public function test_it_restores_the_global_stripe_http_client_after_probing(\Closure $configure): void
     {
-        $clientFactory = $this->createMock(ClientFactoryInterface::class);
-        $clientFactory
-            ->method('createNew')
-            ->willReturnCallback(static function (array $config): StripeClient {
-                $apiKey = $config['api_key'] ?? null;
-                self::assertIsString($apiKey);
+        $configure($this->httpClient);
 
-                return new StripeClient(['api_key' => $apiKey]);
-            });
+        $this->createChecker()->check('rk_test_app');
 
-        return new RestrictedKeyPermissionChecker(
-            $clientFactory,
-            new ArrayAdapter(),
+        self::assertNotSame([], $this->httpClient->requests, 'The probes must use their own HTTP client.');
+        self::assertSame([], $this->globalHttpClient->requests);
+        self::assertSame($this->globalHttpClient, ApiRequestor::httpClient());
+    }
+
+    /** @return iterable<string, array{\Closure(FakeStripeHttpClient): void, int}> */
+    public static function cacheTtlProvider(): iterable
+    {
+        yield 'verified' => [static fn (FakeStripeHttpClient $client) => $client->deny('/v1/balance', '/v1/customers'), 86400];
+        yield 'extra permissions' => [static fn (FakeStripeHttpClient $client) => $client->deny('/v1/customers'), 86400];
+        yield 'invalid key' => [static function (FakeStripeHttpClient $client): void {
+            $client->unauthenticated = true;
+        }, 86400];
+        yield 'missing permission' => [static fn (FakeStripeHttpClient $client) => $client->deny('/v1/invoices'), 300];
+        yield 'unreachable Stripe' => [static function (FakeStripeHttpClient $client): void {
+            $client->failure = new \RuntimeException('Network down');
+        }, 60];
+    }
+
+    /** @param \Closure(FakeStripeHttpClient): void $configure */
+    #[DataProvider('cacheTtlProvider')]
+    public function test_it_caches_each_result_for_its_own_duration(\Closure $configure, int $expectedTtl): void
+    {
+        $configure($this->httpClient);
+        $cache = new TtlRecordingCache();
+
+        $this->createChecker($cache)->check('rk_test_app');
+
+        self::assertSame([$expectedTtl], $cache->ttls);
+    }
+
+    public function test_the_configured_cache_ttl_caps_every_result(): void
+    {
+        $this->httpClient->deny('/v1/invoices');
+        $cache = new TtlRecordingCache();
+
+        $this->createChecker($cache, cacheTtl: 120)->check('rk_test_app');
+
+        self::assertSame([120], $cache->ttls);
+    }
+
+    private function createChecker(?CacheInterface $cache = null, ?int $cacheTtl = null): RestrictedKeyPermissionChecker
+    {
+        $arguments = [
+            $this->httpClient,
+            $cache ?? new ArrayAdapter(),
             new NullLogger(),
             self::REQUIRED_PROBES,
             self::EXTRA_PROBES,
-            $enabled,
-        );
+        ];
+
+        if (null !== $cacheTtl) {
+            $arguments[] = $cacheTtl;
+        }
+
+        return new RestrictedKeyPermissionChecker(...$arguments);
+    }
+}
+
+/**
+ * Computes every value and records the lifetime the checker gives it.
+ *
+ * @internal
+ */
+final class TtlRecordingCache implements CacheInterface
+{
+    /** @var list<int|null> */
+    public array $ttls = [];
+
+    /** @param array<mixed>|null $metadata */
+    public function get(string $key, callable $callback, ?float $beta = null, ?array &$metadata = null): mixed
+    {
+        $item = new class($key) implements ItemInterface {
+            public ?int $ttl = null;
+
+            private mixed $value = null;
+
+            public function __construct(private string $key)
+            {
+            }
+
+            public function getKey(): string
+            {
+                return $this->key;
+            }
+
+            public function get(): mixed
+            {
+                return $this->value;
+            }
+
+            public function isHit(): bool
+            {
+                return false;
+            }
+
+            public function set(mixed $value): static
+            {
+                $this->value = $value;
+
+                return $this;
+            }
+
+            public function expiresAt(?\DateTimeInterface $expiration): static
+            {
+                return $this;
+            }
+
+            public function expiresAfter(\DateInterval|int|null $time): static
+            {
+                $this->ttl = is_int($time) ? $time : null;
+
+                return $this;
+            }
+
+            public function tag(string|iterable $tags): static
+            {
+                return $this;
+            }
+
+            /** @return array<string, mixed> */
+            public function getMetadata(): array
+            {
+                return [];
+            }
+        };
+
+        $save = true;
+        $value = $callback($item, $save);
+        $this->ttls[] = $item->ttl;
+
+        return $value;
+    }
+
+    public function delete(string $key): bool
+    {
+        return true;
     }
 }
 
