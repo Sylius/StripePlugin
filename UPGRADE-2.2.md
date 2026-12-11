@@ -4,8 +4,10 @@
 
 Saving a Stripe payment method now verifies the Restricted API Key against the permissions of the
 [Sylius Stripe App][link-sylius-stripe-app] manifest (`payment_intent_write`, `checkout_session_write`, `charge_write`,
-`event_read`, `invoice_read`). The key is probed with harmless requests on the Stripe API. Nothing is created or
-changed on the Stripe account:
+`event_read`, `invoice_read`, `customer_read`, `payment_method_read`, `subscription_read`, `coupon_read`). The other
+permissions of the app are not probed: `setup_intent_read` cannot be told apart (every key can list SetupIntents),
+`source_read` has no list endpoint and `connected_account_read` is not used by the plugin. The key is probed with
+harmless requests on the Stripe API. Nothing is created or changed on the Stripe account:
 
 - `_write` scopes: an empty `POST` on `/v1/payment_intents`, `/v1/checkout/sessions` and `/v1/charges`. Stripe checks
   the permissions before the parameters, so it answers HTTP 403 when the permission is missing and HTTP 400 (missing

@@ -28,6 +28,15 @@ return static function (ContainerConfigurator $container): void {
             'charge_write' => ['path' => '/v1/charges', 'method' => 'post'],
             'event_read' => ['path' => '/v1/events', 'params' => ['limit' => 1]],
             'invoice_read' => ['path' => '/v1/invoices', 'params' => ['limit' => 1]],
+            // Read by expanding Checkout Session and PaymentIntent fields (customer, payment_method,
+            // subscription, invoice/subscription discounts).
+            'customer_read' => ['path' => '/v1/customers', 'params' => ['limit' => 1]],
+            'payment_method_read' => ['path' => '/v1/payment_methods', 'params' => ['limit' => 1]],
+            'subscription_read' => ['path' => '/v1/subscriptions', 'params' => ['limit' => 1]],
+            'coupon_read' => ['path' => '/v1/coupons', 'params' => ['limit' => 1]],
+            // Not probed: setup_intent_read (every key can list SetupIntents, so a probe cannot tell),
+            // source_read (legacy API without a list endpoint) and connected_account_read (not used
+            // by the plugin, and only granted since app version 1.1.0).
         ])
         // Resources a Sylius Stripe App key cannot read: a key able to read them was most
         // likely created manually with broader rights than the plugin needs. Only add a probe
