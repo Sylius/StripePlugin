@@ -42,6 +42,16 @@ final class Configuration implements ConfigurationInterface
                         ->end()
                     ->end()
                 ->end()
+                ->arrayNode('secret_key_permission_check')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->integerNode('cache_ttl')
+                            ->defaultValue(86400)
+                            ->min(0)
+                            ->info('How long (in seconds) a passing or invalid key verification is cached. The cache is keyed by a hash of the key, so a new key is always verified. A missing permission is cached for at most 5 minutes, an unreachable Stripe for at most a minute.')
+                        ->end()
+                    ->end()
+                ->end()
             ->end()
         ;
     }
