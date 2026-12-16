@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
+use FluxSE\SyliusStripePlugin\Stripe\SecretKey\RestrictedKeyPermissionCheckerInterface;
 use FluxSE\SyliusStripePlugin\Validator\Constraints\CheckoutSessionCreatePayloadRequirementValidator;
+use FluxSE\SyliusStripePlugin\Validator\Constraints\RestrictedApiKeyPermissionsValidator;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
-
 use function Symfony\Component\DependencyInjection\Loader\Configurator\param;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
@@ -31,5 +32,13 @@ return static function (ContainerConfigurator $container): void {
         ])
         ->tag('validator.constraint_validator', [
             'alias' => 'flux_se_sylius_stripe_checkout_session_create_payload_requirement',
+        ]);
+
+    $services->set('flux_se.sylius_stripe.validator.restricted_api_key_permissions', RestrictedApiKeyPermissionsValidator::class)
+        ->args([
+            service(RestrictedKeyPermissionCheckerInterface::class),
+        ])
+        ->tag('validator.constraint_validator', [
+            'alias' => 'flux_se_sylius_stripe_restricted_api_key_permissions',
         ]);
 };

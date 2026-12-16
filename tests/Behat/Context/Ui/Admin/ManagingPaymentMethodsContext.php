@@ -6,6 +6,7 @@ namespace Tests\FluxSE\SyliusStripePlugin\Behat\Context\Ui\Admin;
 
 use Behat\Behat\Context\Context;
 use Behat\Step\Given;
+use Behat\Step\Then;
 use Behat\Step\When;
 use Tests\FluxSE\SyliusStripePlugin\Behat\Page\Admin\PaymentMethod\CreatePageInterface;
 use Webmozart\Assert\Assert;
@@ -40,6 +41,27 @@ class ManagingPaymentMethodsContext implements Context
     public function iDontUseAuthorize(): void
     {
         $this->createPage->setStripeIsAuthorized(false);
+    }
+
+    #[Then('I should be notified that the Restricted API key lacks the :permission permission')]
+    public function iShouldBeNotifiedThatTheRestrictedApiKeyLacksThePermission(string $permission): void
+    {
+        Assert::contains($this->createPage->getStripeSecretKeyValidationMessage(), sprintf('lacks permissions required by the plugin (%s)', $permission));
+    }
+
+    #[Then('I should be notified that the Restricted API key and the publishable key come from different Stripe modes')]
+    public function iShouldBeNotifiedThatTheKeysComeFromDifferentStripeModes(): void
+    {
+        Assert::contains($this->createPage->getStripeSecretKeyValidationMessage(), 'must come from the same Stripe mode');
+    }
+
+    #[Then('I should see a warning that the Restricted API key grants the extra :permission permission')]
+    public function iShouldSeeAWarningThatTheRestrictedApiKeyGrantsTheExtraPermission(string $permission): void
+    {
+        $alert = $this->createPage->getStripeSecretKeyPermissionAlert('extra-permissions');
+
+        Assert::notNull($alert, 'The extra permissions warning is not displayed.');
+        Assert::contains($alert, sprintf('does not request (%s)', $permission));
     }
 
     #[Given('/^I should see a warning message under the use authorize field$/')]

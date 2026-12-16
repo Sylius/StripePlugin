@@ -19,6 +19,7 @@ final class CreatePage extends BaseCreatePage implements CreatePageInterface
             'webhook_secret_key_last' => '[data-test-webhook-secret-key]:last-child',
             'use_authorize_info' => '[data-test-use-authorize-info]',
             'use_authorize' => '[data-test-use-authorize]',
+            'secret_key_permission_check' => '[data-test-secret-key-permission-check="%type%"]',
         ]);
     }
 
@@ -69,6 +70,34 @@ final class CreatePage extends BaseCreatePage implements CreatePageInterface
     public function isUseAuthorizeWarningMessageDisplayed(): bool
     {
         return $this->getElement('use_authorize_info')->isVisible();
+    }
+
+    /**
+     * @throws ElementNotFoundException
+     */
+    public function getStripeSecretKeyValidationMessage(): string
+    {
+        // The closest ancestor of the field holding a validation message, without leaving the form.
+        $element = $this->getDocument()->findField('Restricted API key');
+        while (null !== $element && 'form' !== $element->getTagName() && null === $element->find('css', '.invalid-feedback')) {
+            $element = $element->getParent();
+        }
+
+        $message = null === $element || 'form' === $element->getTagName() ? null : $element->find('css', '.invalid-feedback');
+        if (null === $message) {
+            throw new ElementNotFoundException($this->getSession(), 'Validation message', 'css', '.invalid-feedback');
+        }
+
+        return $message->getText();
+    }
+
+    public function getStripeSecretKeyPermissionAlert(string $type): ?string
+    {
+        if (!$this->hasElement('secret_key_permission_check', ['%type%' => $type])) {
+            return null;
+        }
+
+        return $this->getElement('secret_key_permission_check', ['%type%' => $type])->getText();
     }
 
     /**
